@@ -122,7 +122,8 @@ public static class Report
         if(args.Length == 2 && args[0] == "sitemap") { await SkTorrent.MainDiscover(Path.GetFullPath(args[1])); return 0; }
         if(args.Length != 4) throw new ArgumentException("Expected directory, repository number, branch number and main commit");
         var statistics = new CrawlStatisticsFeature();
-        using var fetcher = new CrawlFetcher(statistics:statistics);
+        var proxyUrl = Environment.GetEnvironmentVariable("PROXY_URL");
+        using var fetcher = new CrawlFetcher(handler: () => CrawlTransport.CreateHandler(statistics, proxyUrl), statistics:statistics);
         using var stop = new CancellationTokenSource();
         Console.CancelKeyPress += (_,e) => { e.Cancel=true; stop.Cancel(); };
         await Run(Path.GetFullPath(args[0]),int.Parse(args[1]),int.Parse(args[2]),args[3],async (url,ct) => SkTorrent.ValidateDetail(url,await fetcher.Fetch(url,ct)),statistics,stop.Token);
