@@ -3,7 +3,7 @@ run-name: Continue reports after ${{ github.ref_name }}
 on:
   push:
     branches: [main, 'part-*']
-    paths: ['sitemap/**', 'pages/**', 'README.md']
+    paths: ['sitemap/**', 'pages/**', 'README.md', '.github/workflows/report.yml']
 permissions:
   contents: read
 jobs:
@@ -33,9 +33,40 @@ jobs:
       - name: Build report program
         working-directory: ${{ steps.prepare.outputs.directory }}
         run: dotnet publish src/Reporter -c Release -o "$RUNNER_TEMP/reporter" --artifacts-path "$RUNNER_TEMP/build"
+      - name: Start proxy
+        run: |
+          docker run -d --name report-proxy -p 127.0.0.1:3129:3128 \
+            -e TOR_EXIT_COUNTRY=cz -e TOR_INSTANCES=1 -e TOR_REBUILD_INTERVAL=1800 \
+            zhaowde/rotating-tor-http-proxy@sha256:a1ca4a4a2fbb64a612a4ca4f64198b94aab471fe12ee11a9ee90f38f36ab39b3
+      - name: Wait for proxy connection
+        run: |
+          deadline=$((SECONDS + 180))
+          attempt=0
+          while (( SECONDS < deadline )); do
+            attempt=$((attempt + 1))
+            remaining=$((deadline - SECONDS))
+            request_timeout=$((remaining < 20 ? remaining : 20))
+            echo "Checking proxy HTTPS connectivity; attempt=$attempt"
+            if curl --silent --show-error --fail --noproxy '' \
+              --proxy http://127.0.0.1:3129 \
+              --connect-timeout 10 --max-time "$request_timeout" \
+              --output "$RUNNER_TEMP/proxy-identity.json" \
+              https://check.torproject.org/api/ip; then
+              if python3 -c 'import ipaddress,json,sys; d=json.load(open(sys.argv[1])); ipaddress.ip_address(d["IP"]); print("Proxy HTTPS connection ready: " + json.dumps(d))' "$RUNNER_TEMP/proxy-identity.json"; then
+                exit 0
+              fi
+            fi
+            remaining=$((deadline - SECONDS))
+            if (( remaining > 0 )); then
+              sleep "$((remaining < 5 ? remaining : 5))"
+            fi
+          done
+          echo 'Proxy did not complete a valid HTTPS request within three minutes'
+          exit 1
       - name: Update missing pages and record this run
         run: dotnet "$RUNNER_TEMP/reporter/Reporter.dll" "$REPORT_DIRECTORY" "$REPORT_REPOSITORY" "$REPORT_BRANCH" "$REPORT_MAIN_COMMIT"
         env:
+          PROXY_URL: http://127.0.0.1:3129
           REPORT_DIRECTORY: ${{ steps.prepare.outputs.directory }}
           REPORT_REPOSITORY: ${{ steps.prepare.outputs.repository }}
           REPORT_BRANCH: ${{ steps.prepare.outputs.branch }}
@@ -45,3 +76,8 @@ jobs:
         env:
           REPORT_TOKEN: ${{ secrets.REPORT_TOKEN }}
           REPORT_TARGET: ${{ steps.prepare.outputs.target }}
+      - name: Proxy diagnostics and cleanup
+        if: always()
+        run: |
+          docker logs --tail 60 report-proxy || true
+          docker rm -f report-proxy || true
