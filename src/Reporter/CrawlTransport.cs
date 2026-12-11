@@ -5,8 +5,9 @@ namespace RealityDismo.Csfd;
 
 public static class CrawlTransport
 {
-    public static SocketsHttpHandler CreateHandler(CrawlStatisticsFeature? statistics) => new()
+    public static SocketsHttpHandler CreateHandler(CrawlStatisticsFeature? statistics, string? proxyUrl = null) => new()
     {
+        Proxy = string.IsNullOrWhiteSpace(proxyUrl) ? null : new WebProxy(new Uri(proxyUrl)),
         AllowAutoRedirect = false,
         AutomaticDecompression = DecompressionMethods.All,
         UseCookies = true,
