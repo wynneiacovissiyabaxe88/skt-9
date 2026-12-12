@@ -56,6 +56,14 @@ async function main() {
   if (branch === null) return;
   const repository = Number(match[1]);
   const result = await prepare({ directory, remote: `https://github.com/${process.env.GITHUB_REPOSITORY}.git`, repository, branch, env });
+  if (process.env.GITHUB_SHA && process.env.GITHUB_REF !== 'refs/heads/main') {
+    // Fetch the event commit only if its cycle is not already available locally.
+    await git(directory,['fetch','--no-tags','--filter=blob:none','origin',process.env.GITHUB_SHA],{env});
+    let eventCycle='',mainCycle='';
+    try { eventCycle=await git(directory,['show',process.env.GITHUB_SHA+':.report-cycle.json'],{env,capture:true}); } catch {}
+    try { mainCycle=await readFile(join(directory,'.report-cycle.json'),'utf8'); } catch {}
+    if (eventCycle.trim()!==mainCycle.trim()) { console.log('Older cycle push; current cycle owns the next partition'); return; }
+  }
   await appendFile(process.env.GITHUB_OUTPUT,
     `directory=${directory}\ntarget=${result.target}\nrepository=${repository}\nbranch=${branch}\nmain_commit=${result.mainCommit}\n`);
 }

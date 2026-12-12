@@ -3,7 +3,10 @@ run-name: Continue reports after ${{ github.ref_name }}
 on:
   push:
     branches: [main, 'part-*']
-    paths: ['sitemap/**', 'pages/**', 'README.md', '.github/workflows/report.yml']
+    paths: ['.report-cycle.json', 'sitemap/**', 'pages/**', 'README.md', '.github/workflows/report.yml']
+concurrency:
+  group: partition-${{ github.ref }}
+  cancel-in-progress: false
 permissions:
   contents: read
 jobs:
@@ -28,17 +31,21 @@ jobs:
         env:
           REPORT_TOKEN: ${{ secrets.REPORT_TOKEN }}
       - uses: actions/setup-dotnet@v4
+        if: steps.prepare.outputs.directory != ''
         with:
           dotnet-version: '10.0.x'
       - name: Build report program
+        if: steps.prepare.outputs.directory != ''
         working-directory: ${{ steps.prepare.outputs.directory }}
         run: dotnet publish src/Reporter -c Release -o "$RUNNER_TEMP/reporter" --artifacts-path "$RUNNER_TEMP/build"
       - name: Start proxy
+        if: steps.prepare.outputs.directory != ''
         run: |
           docker run -d --name report-proxy -p 127.0.0.1:3129:3128 \
             -e TOR_EXIT_COUNTRY=cz -e TOR_INSTANCES=1 -e TOR_REBUILD_INTERVAL=1800 \
             zhaowde/rotating-tor-http-proxy@sha256:a1ca4a4a2fbb64a612a4ca4f64198b94aab471fe12ee11a9ee90f38f36ab39b3
       - name: Wait for proxy connection
+        if: steps.prepare.outputs.directory != ''
         run: |
           deadline=$((SECONDS + 180))
           attempt=0
@@ -64,6 +71,7 @@ jobs:
           echo 'Proxy did not complete a valid HTTPS request within three minutes'
           exit 1
       - name: Update missing pages and record this run
+        if: steps.prepare.outputs.directory != ''
         run: dotnet "$RUNNER_TEMP/reporter/Reporter.dll" "$REPORT_DIRECTORY" "$REPORT_REPOSITORY" "$REPORT_BRANCH" "$REPORT_MAIN_COMMIT"
         env:
           PROXY_URL: http://127.0.0.1:3129
@@ -72,6 +80,7 @@ jobs:
           REPORT_BRANCH: ${{ steps.prepare.outputs.branch }}
           REPORT_MAIN_COMMIT: ${{ steps.prepare.outputs.main_commit }}
       - name: Publish results and continue the chain
+        if: steps.prepare.outputs.directory != ''
         run: node scripts/chain.mjs publish
         env:
           REPORT_TOKEN: ${{ secrets.REPORT_TOKEN }}

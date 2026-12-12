@@ -7,9 +7,10 @@ using RealityDismo.Csfd;
 
 namespace Reports;
 
-public record PartitionConfig(int Repositories, int Branches);
+public record PartitionConfig(int Repositories, int Branches, int RefreshDays = 7);
 public record PageMetadata(string Url, DateTimeOffset AttemptedAt, int? Status, string ContentType,
-    bool Success, string? Error, int BodyBytes, int Partition, DateTimeOffset? RemovedFromSitemapAt = null);
+    bool Success, string? Error, int BodyBytes, int Partition, DateTimeOffset? RemovedFromSitemapAt = null,
+    DateTimeOffset? LastAttemptAt = null, int? LastAttemptStatus = null, string? LastAttemptError = null);
 public static class Report
 {
     public static int Partition(string url, int count) =>
@@ -73,7 +74,7 @@ public static class Report
         Func<string, CancellationToken, Task<FetchResult>> fetch, CrawlStatisticsFeature statistics, CancellationToken cancellation = default)
     {
         var config = JsonSerializer.Deserialize<PartitionConfig>(File.ReadAllText(Path.Combine(directory,"config.json")),JsonOptions)!;
-        if (config.Repositories < 1 || config.Branches < 1 || repository < 1 || repository > config.Repositories || branch < 1 || branch > config.Branches)
+        if (config.RefreshDays < 1 || config.Repositories < 1 || config.Branches < 1 || repository < 1 || repository > config.Repositories || branch < 1 || branch > config.Branches)
             throw new InvalidDataException("Invalid partition configuration");
         var count = checked(config.Repositories * config.Branches);
         var partition = (repository - 1) * config.Branches + branch - 1;
@@ -100,14 +101,19 @@ public static class Report
         {
             cancellation.ThrowIfCancellationRequested();
             var metadata = ReadMetadata(Path.Combine(pages,Filename(url)));
-            if (metadata?.Url == url && metadata.Success && metadata.Status is >= 200 and < 300 && metadata.BodyBytes > 0)
+            if (metadata?.Url == url && metadata.Success && metadata.Status is >= 200 and < 300 && metadata.BodyBytes > 0
+                && metadata.AttemptedAt > started.AddDays(-config.RefreshDays))
             {
                 summary.Skipped++;
                 continue;
             }
             // One logical attempt per URL per run, including previously failed pages.
             var result = await fetch(url,cancellation);
-            await Save(pages,url,result,partition);
+            if (result.Error is not null && metadata?.Success == true && metadata.Status is >= 200 and < 300 && metadata.BodyBytes > 0)
+                await UpdateMetadata(Path.Combine(pages,Filename(url)),metadata with {
+                    LastAttemptAt = DateTimeOffset.UtcNow, LastAttemptStatus = result.Status, LastAttemptError = result.Error });
+            else
+                await Save(pages,url,result,partition);
             summary.Add(url,result);
             if (DateTimeOffset.UtcNow-last >= TimeSpan.FromMinutes(1)) { Log(); last=DateTimeOffset.UtcNow; }
         }
